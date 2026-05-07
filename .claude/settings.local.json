@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(Get-ChildItem \"D:\\\\Assesment\\\\Code\" -ErrorAction SilentlyContinue; if \\(-not \\(Test-Path \"D:\\\\Assesment\\\\Code\"\\)\\) { Write-Host \"Directory does not exist\" })",
+      "Bash(npm install *)",
+      "Bash(npm test *)"
+    ]
+  }
+}
