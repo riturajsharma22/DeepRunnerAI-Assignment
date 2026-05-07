@@ -88,6 +88,26 @@ Some of the key trade-offs included:
 
 ---
 
+## Critical Production Incident
+
+While working on a RAG-based document chatbot project, I faced an issue where the system suddenly started returning irrelevant answers for multiple uploaded PDFs. Users reported that the chatbot was responding with unrelated information even though the documents contained the correct answers.
+
+I investigated the retrieval pipeline first by checking embedding generation, vector storage, and similarity search outputs. After debugging, I found that embeddings from newly uploaded documents were being appended incorrectly into the same vector index without proper document-level isolation. As a result, retrieval queries were pulling chunks from unrelated documents, which confused the LLM during answer generation.
+
+To resolve the issue, I restructured the indexing pipeline to maintain separate metadata and namespaces for each uploaded document session. I also added validation checks during ingestion and improved logging around retrieval outputs so incorrect chunk retrieval could be detected earlier. After the fix, retrieval accuracy improved significantly and cross-document contamination issues were eliminated.
+
+To prevent similar problems in the future, I added:
+
+* Metadata-based filtering during retrieval
+* Better observability logs for retrieved chunks
+* Automated testing for multi-document upload scenarios
+* Validation checks before inserting embeddings into the vector database
+
+This incident taught me the importance of isolation, observability, and testing in systems that combine retrieval infrastructure with LLM-based applications.
+
+
+---
+
 ## What I Would Do Differently
 
 One thing I would improve in hindsight is adding a reranking layer earlier in the project.

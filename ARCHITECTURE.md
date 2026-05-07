@@ -27,7 +27,7 @@
                           │           ▼                ▼                 │
                           │  ┌──────────────┐  ┌─────────────────┐     │
                           │  │  PostgreSQL  │  │     Redis 7     │     │
-                          │  │  15-alpine   │  │    (alpine)     │     │
+                          │  │  16-alpine   │  │    (alpine)     │     │
                           │  │              │  │                 │     │
                           │  │  documents   │  │  Key pattern:   │     │
                           │  │  table with  │  │  search:<tid>   │     │
@@ -127,6 +127,56 @@ rateLimiter ──► search route
                    ▼
                  Client
 ```
+
+---
+
+## Message Queue — Asynchronous Operations
+
+The prototype handles document indexing synchronously (the HTTP response returns only after the DB write and cache invalidation complete). This is fine at low volume but becomes a bottleneck at scale. In production, a **message queue** decouples the write path from downstream processing.
+
+### Where a Queue Fits
+
+```
+Client
+  │  POST /documents
+  ▼
+API Layer
+  │  1. Validate request
+  │  2. Write raw document to primary store (fast, < 5 ms)
+  │  3. Publish "document.indexed" event to queue
+  │  4. Return 202 Accepted immediately
+  ▼
+Message Queue (e.g. AWS SQS, Kafka, RabbitMQ)
+  │
+  ├──► Search Indexer Worker
+  │      Builds tsvector, writes to PostgreSQL search index
+  │      (or syncs to Elasticsearch for large-scale deployments)
+  │
+  ├──► Cache Invalidation Worker
+  │      Deletes stale Redis keys for the affected tenant
+  │
+  └──► Audit / Analytics Worker
+         Writes to append-only event log for compliance and analytics
+```
+
+### Why This Matters at Scale
+
+| Concern | Synchronous (current) | Queue-backed |
+|---|---|---|
+| Write latency | Blocks until index updated | Returns immediately (202) |
+| Burst ingestion | DB contention under spike | Queue absorbs burst; workers drain at their own rate |
+| Failed indexing | Request fails visibly | Worker retries with backoff; dead-letter queue for forensics |
+| Multiple consumers | Not possible | Fan-out to search, audit, ML pipelines from one event |
+
+### Technology Choice
+
+- **AWS SQS + Lambda** — simplest operational model for moderate throughput (< 10 k msg/s)
+- **Apache Kafka** — preferred when ordering guarantees, replay, or > 100 k msg/s are needed
+- **RabbitMQ** — good middle ground with flexible routing and priority queues
+
+### Consistency Model
+
+The queue introduces **eventual consistency** between the write confirmation and the search index. A document POSTed at time T may not be searchable until T + Δ (typically < 1 s for a healthy worker). This is acceptable for a search service — clients can be informed of the lag via a `indexed_at` timestamp field returned in the document response. For use cases requiring immediate searchability, the synchronous path can be preserved as a fast-path option behind a feature flag.
 
 ---
 
@@ -265,3 +315,15 @@ No credentials are hardcoded or committed to source control. In this prototype t
 | Schema migrations | Handled by `init.sql` at container start | A proper migration tool (Flyway, golang-migrate) is the right choice for production |
 | Error detail | Messages intentional kept generic toward clients | Avoids leaking internal SQL errors; full errors logged server-side |
 | Docker networking | Default bridge network | Sufficient for single-host dev; Kubernetes / ECS networking needed for production |
+
+---
+
+## AI Tool Usage
+
+**Claude (Anthropic)** was used throughout this assessment as a pair-programming assistant:
+
+- **Code generation** — scaffolding the Express app structure, route handlers, PostgreSQL FTS queries, Redis caching logic, Jest test mocks, and Docker Compose configuration.
+- **Design review** — evaluating trade-offs (PostgreSQL FTS vs Elasticsearch, shared-schema vs schema-per-tenant multi-tenancy, synchronous vs queue-backed indexing).
+- **Documentation** — drafting and structuring ARCHITECTURE.md, PRODUCTION_READINESS.md, and README.md sections.
+
+All generated code and documentation was reviewed, validated against the requirements, and corrected where needed (e.g. PostgreSQL version mismatch fix, supertest version upgrade, fuzzy search threshold tuning). The architectural decisions, reasoning, and production readiness analysis reflect genuine engineering judgment — AI was used to accelerate writing, not to substitute for it.
